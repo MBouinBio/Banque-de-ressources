@@ -456,7 +456,6 @@ body {
   position: relative;
 }
 .modal--small { max-width: 420px; }
-.modal--large { max-width: 720px; }
 
 .modal__close {
   position: absolute;
@@ -476,170 +475,11 @@ body {
   justify-content: flex-end;
 }
 
-/* Onglets de la modale d'ajout */
-.tabs {
-  display: flex;
-  gap: 0.5rem;
-  border-bottom: 1px solid var(--color-border);
-  margin: 1rem 0 1.25rem;
-}
-.tab {
-  background: none;
-  border: none;
-  border-bottom: 2px solid transparent;
-  padding: 0.6rem 0.2rem;
-  font-family: inherit;
-  font-size: 0.9rem;
-  font-weight: 600;
-  color: var(--color-text-muted);
-  cursor: pointer;
-}
-.tab--active {
-  color: var(--color-primary);
-  border-bottom-color: var(--color-primary);
-}
-.tab-panel__placeholder {
-  color: var(--color-text-muted);
-  font-style: italic;
-  font-size: 0.85rem;
-}
-
-.modal-explication {
-  background: var(--color-bg);
-  border: 1px solid var(--color-border);
-  border-radius: var(--radius-md);
-  padding: 0.9rem 1.1rem;
-  margin: 1rem 0;
-  font-size: 0.85rem;
-  color: var(--color-text);
-}
-.modal-explication__titre {
-  font-weight: 700;
-  margin: 0 0 0.5rem;
-}
-.modal-explication ol {
-  margin: 0 0 0.6rem;
-  padding-left: 1.2rem;
-}
-.modal-explication li {
-  margin-bottom: 0.4rem;
-}
-.modal-explication p:last-child {
-  margin: 0;
-  color: var(--color-text-muted);
-}
-
-.niveau-groupe {
-  margin-bottom: 0.9rem;
-}
-.niveau-groupe__titre {
-  font-size: 0.78rem;
-  font-weight: 700;
-  color: var(--color-text-muted);
-  margin: 0 0 0.4rem;
-  text-transform: uppercase;
-  letter-spacing: 0.02em;
-}
-
-.form-aide {
-  font-size: 0.78rem;
-  color: var(--color-text-muted);
-  margin: -0.15rem 0 0.4rem;
-}
-
+/* Bouton compact (bouton de tri) */
 .btn--sm {
   font-size: 0.78rem;
   padding: 0.35rem 0.7rem;
   margin-top: 0.4rem;
-}
-
-/* =========================================================
-   FORMULAIRE "PROPOSER UNE RESSOURCE" (IA + manuel)
-   ========================================================= */
-.form-group {
-  margin-bottom: 1.1rem;
-}
-.form-group label,
-.form-group .filter-group__label {
-  display: block;
-  font-size: 0.82rem;
-  font-weight: 700;
-  color: var(--color-text-muted);
-  margin-bottom: 0.35rem;
-}
-
-.form-erreur {
-  background: #fee2e2;
-  color: #991b1b;
-  border-radius: var(--radius-sm);
-  padding: 0.6rem 0.8rem;
-  font-size: 0.85rem;
-  margin: 0.5rem 0;
-}
-.form-alerte {
-  background: #fef3c7;
-  color: #92400e;
-  border-radius: var(--radius-sm);
-  padding: 0.4rem 0.7rem;
-  font-size: 0.78rem;
-  margin: 0 0 0.4rem;
-}
-.form-succes {
-  background: #dcfce7;
-  color: #166534;
-  border-radius: var(--radius-sm);
-  padding: 0.6rem 0.8rem;
-  font-size: 0.85rem;
-  margin: 0.5rem 0;
-}
-
-/* Saisie de mots-clés : étiquettes + champ d'ajout */
-.tag-input {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 0.4rem;
-  margin-bottom: 0.4rem;
-}
-.tag-input:empty {
-  margin-bottom: 0;
-}
-.tag {
-  display: inline-flex;
-  align-items: center;
-  gap: 0.3rem;
-  background: var(--color-bg);
-  border: 1px solid var(--color-border);
-  border-radius: 999px;
-  padding: 0.2rem 0.5rem 0.2rem 0.7rem;
-  font-size: 0.8rem;
-}
-.tag__supprimer {
-  background: none;
-  border: none;
-  cursor: pointer;
-  color: var(--color-text-muted);
-  font-size: 0.95rem;
-  line-height: 1;
-  padding: 0 0.15rem;
-}
-.tag__supprimer:hover {
-  color: #991b1b;
-}
-
-/* Option "Autre" pour le type de contenu */
-.type-autre__toggle {
-  display: flex;
-  align-items: center;
-  gap: 0.4rem;
-  font-size: 0.85rem;
-  margin-top: 0.5rem;
-  cursor: pointer;
-}
-.type-autre__champs {
-  display: flex;
-  flex-direction: column;
-  gap: 0.5rem;
-  margin-top: 0.5rem;
 }
 
 /* =========================================================
