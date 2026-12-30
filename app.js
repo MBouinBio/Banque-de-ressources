@@ -46,6 +46,12 @@
   let groupesSynonymes = [];
   // Fiche complète actuellement ouverte (identifiant de la ressource) ou null.
   let ficheCouranteId = null;
+  // Historique du navigateur : chaque changement de filtre ajoute une étape.
+  let historiqueActif = false;        // vrai une fois le premier affichage terminé
+  let restaurationEnCours = false;    // vrai pendant un retour en arrière (aucune étape ajoutée)
+  let forcerRemplacement = false;     // changement de langue : on modifie l'étape courante
+  let rechercheOuverte = false;       // une saisie dans la recherche est en cours (une seule étape)
+  let minuteurRecherche = null;
   // Texte réellement recherché : la saisie + les termes officiels de ses synonymes.
   let alternativesRecherche = [];
 
@@ -105,7 +111,7 @@
     // Persistance dans l'URL (history.replaceState, comme exigé par le CDC)
     const params = new URLSearchParams(window.location.search);
     params.set("lang", lang);
-    history.replaceState(null, "", "?" + params.toString());
+    history.replaceState(history.state, "", "?" + params.toString());
 
     // Le filtre mots-clés dépend de la langue (vocabulaire différent, pas
     // une simple traduction d'étiquette) : on le réinitialise et on
@@ -115,7 +121,9 @@
       afficherDateMaj_();
       filtres.motsCles.clear();
       actualiserOptionsMotsCles_();
+      forcerRemplacement = true;
       appliquerFiltres_();
+      forcerRemplacement = false;
       if (ficheCouranteId !== null) reconstruireFicheOuverte_();
     }
   }
@@ -154,10 +162,16 @@
     // Fermer la fiche complète retire aussi son identifiant de l'adresse.
     if (modalEl.id === "modal-fiche") {
       ficheCouranteId = null;
-      const params = new URLSearchParams(window.location.search);
-      if (params.has("fiche")) {
-        params.delete("fiche");
-        history.replaceState(null, "", "?" + params.toString());
+      if (restaurationEnCours) return;
+      if (history.state && history.state.fiche) {
+        // l'ouverture de la fiche avait ajouté une étape : on la retire
+        history.back();
+      } else {
+        const params = new URLSearchParams(window.location.search);
+        if (params.has("fiche")) {
+          params.delete("fiche");
+          history.replaceState(null, "", "?" + params.toString());
+        }
       }
     }
   }
@@ -300,21 +314,24 @@
         donneesChargees = true;
 
         afficherDateMaj_();
+        // Lien direct vers une fiche (?fiche=ID) : l'identifiant est retenu avant
+        // le premier affichage, pour que l'adresse ne le perde pas.
+        const idFiche = new URLSearchParams(window.location.search).get("fiche");
+        if (idFiche && trouverRessourceParId_(idFiche)) ficheCouranteId = String(idFiche);
         restaurerFiltresDepuisUrl_();
         mettreAJourLibelleTri_();
         rafraichirToutesLesFacettes_();
         appliquerFiltres_();
 
-        // Lien direct vers une fiche (?fiche=ID)
-        const idFiche = new URLSearchParams(window.location.search).get("fiche");
         if (idFiche) {
-          if (trouverRessourceParId_(idFiche)) ouvrirFiche_(idFiche);
+          if (ficheCouranteId !== null) ouvrirFiche_(idFiche, true);
           else {
             const params = new URLSearchParams(window.location.search);
             params.delete("fiche");
             history.replaceState(null, "", "?" + params.toString());
           }
         }
+        historiqueActif = true;
       })
       .catch(function () {
         afficherErreurChargement_();
@@ -929,8 +946,8 @@
    * Persiste l'état des filtres dans l'URL (history.replaceState), pour
    * qu'un lien partagé restaure la même vue.
    */
-  function actualiserUrlFiltres_() {
-    const params = new URLSearchParams(window.location.search);
+  /** Renseigne dans `params` tous les paramètres qui décrivent l'état des filtres. */
+  function construireParamsFiltres_(params) {
     const definir = function (cle, valeur) {
       if (valeur) params.set(cle, valeur); else params.delete(cle);
     };
@@ -946,8 +963,82 @@
     // Tri : paramètre absent de l'URL quand c'est la valeur par défaut
     // ("recent"), pour ne pas alourdir les liens partagés inutilement.
     definir("tri", ordreTri !== "recent" ? ordreTri : "");
-    history.replaceState(null, "", "?" + params.toString());
+    return params;
   }
+
+  /** Clé comparable d'une adresse, sans la fiche ouverte ni la langue. */
+  function cleFiltresDepuis_(recherche) {
+    const p = new URLSearchParams(recherche);
+    p.delete("fiche"); p.delete("lang");
+    return Array.from(p.entries()).sort().map(function (e) { return e.join("="); }).join("&");
+  }
+
+  /**
+   * Persiste l'état des filtres dans l'URL, pour qu'un lien partagé restaure
+   * la même vue, et ajoute une étape à l'historique du navigateur (bouton
+   * « Précédent ») à chaque changement. Une saisie dans la recherche ne compte
+   * que pour une étape, tant qu'on n'arrête pas de taper.
+   */
+  function actualiserUrlFiltres_() {
+    const params = new URLSearchParams(window.location.search);
+    construireParamsFiltres_(params);
+    params.set("lang", langueCourante_());
+    if (ficheCouranteId === null) params.delete("fiche");
+    const nouvelle = "?" + params.toString();
+    if (nouvelle === window.location.search) return;
+
+    const pousser = historiqueActif && !restaurationEnCours && !forcerRemplacement;
+    if (!pousser) { history.replaceState(history.state, "", nouvelle); return; }
+
+    const sansQ = function (recherche) { const c = new URLSearchParams(recherche); c.delete("q"); c.delete("lang"); return c.toString(); };
+    const rechercheSeule = sansQ(window.location.search) === sansQ(nouvelle);
+    if (rechercheSeule) {
+      if (rechercheOuverte) history.replaceState(null, "", nouvelle);
+      else { history.pushState(null, "", nouvelle); rechercheOuverte = true; }
+      clearTimeout(minuteurRecherche);
+      minuteurRecherche = setTimeout(function () { rechercheOuverte = false; }, 800);
+    } else {
+      history.pushState(null, "", nouvelle);
+      rechercheOuverte = false;
+      clearTimeout(minuteurRecherche);
+    }
+  }
+
+  /**
+   * Bouton « Précédent » / « Suivant » du navigateur : on rétablit les filtres
+   * (et la fiche ouverte) de l'étape retrouvée, sans ajouter d'étape.
+   */
+  window.addEventListener("popstate", function () {
+    if (!donneesChargees) return;
+    restaurationEnCours = true;
+    try {
+      const idVoulu = new URLSearchParams(window.location.search).get("fiche");
+      // la fiche attendue est connue avant de restaurer les filtres, pour que l'adresse la garde
+      ficheCouranteId = idVoulu && trouverRessourceParId_(idVoulu) ? idVoulu : null;
+      const cleUrl = cleFiltresDepuis_(window.location.search);
+      const cleActuelle = cleFiltresDepuis_(construireParamsFiltres_(new URLSearchParams()).toString());
+      if (cleUrl !== cleActuelle) {
+        viderTousLesFiltres_();
+        restaurerFiltresDepuisUrl_();
+        mettreAJourLibelleTri_();
+        rafraichirToutesLesFacettes_();
+        appliquerFiltres_();
+      }
+      if (ficheCouranteId !== null) {
+        ouvrirFiche_(ficheCouranteId, true);
+      } else if (!modalFiche.hidden) {
+        modalFiche.hidden = true;
+      }
+      // l'adresse retrouvée peut avoir une autre langue que l'affichage actuel
+      const p = new URLSearchParams(window.location.search);
+      if (p.get("lang") !== langueCourante_()) {
+        p.set("lang", langueCourante_());
+        history.replaceState(history.state, "", "?" + p.toString());
+      }
+    } finally {
+      restaurationEnCours = false;
+    }
+  });
 
   /**
    * Restaure l'état des filtres depuis les paramètres d'URL au premier
@@ -1103,7 +1194,10 @@
     else if (facette === "motCle") filtres.motsCles.add(valeur);
     else if (facette === "auteur") filtres.proposePar = valeur;
     else if (facette === "etablissement") filtres.etablissement = valeur;
-    closeModal(modalFiche);
+    // On masque la fiche sans toucher à l'historique : l'étape de la fiche reste,
+    // et « Précédent » ramène à la fiche, puis à la liste d'avant.
+    modalFiche.hidden = true;
+    ficheCouranteId = null;
     surChangementFiltre_();
     window.scrollTo({ top: 0 });
   }
@@ -1149,17 +1243,52 @@
     titre.textContent = r.titre || "";
     conteneur.appendChild(titre);
 
+    const actions = document.createElement("div");
+    actions.className = "fiche__actions";
+
     if (r.url) {
       const ouvrir = function () { window.open(r.url, "_blank", "noopener"); };
       imageWrap.style.cursor = "pointer";
       imageWrap.addEventListener("click", ouvrir);
       const lien = document.createElement("button");
       lien.type = "button";
-      lien.className = "btn btn--primary fiche__ouvrir";
+      lien.className = "btn btn--primary";
       lien.textContent = en ? "Open the resource" : "Ouvrir la ressource";
       lien.addEventListener("click", ouvrir);
-      conteneur.appendChild(lien);
+      actions.appendChild(lien);
     }
+
+    // --- Partage : copier le lien, et menu de partage du navigateur s'il existe ---
+    const feedback = document.createElement("span");
+    feedback.className = "fiche__feedback";
+    feedback.setAttribute("role", "status");
+
+    const boutonCopier = document.createElement("button");
+    boutonCopier.type = "button";
+    boutonCopier.className = "btn btn--ghost";
+    boutonCopier.textContent = en ? "Copy link" : "Copier le lien";
+    boutonCopier.addEventListener("click", function () {
+      copierTexte_(lienDeFiche_(r)).then(function () {
+        feedback.textContent = en ? "Link copied ✓" : "Lien copié ✓";
+      }).catch(function () {
+        feedback.textContent = en ? "Copy failed: copy the address bar instead." : "Copie impossible : copiez l'adresse du navigateur.";
+      });
+      setTimeout(function () { feedback.textContent = ""; }, 3000);
+    });
+    actions.appendChild(boutonCopier);
+
+    if (typeof navigator.share === "function") {
+      const boutonPartager = document.createElement("button");
+      boutonPartager.type = "button";
+      boutonPartager.className = "btn btn--ghost";
+      boutonPartager.textContent = en ? "Share…" : "Partager…";
+      boutonPartager.addEventListener("click", function () {
+        navigator.share({ title: r.titre || "", url: lienDeFiche_(r) }).catch(function () { /* partage annulé */ });
+      });
+      actions.appendChild(boutonPartager);
+    }
+    actions.appendChild(feedback);
+    conteneur.appendChild(actions);
 
     // --- Thèmes : icône + texte, couleur du niveau ---
     const themes = decouperListe_(r.theme);
@@ -1269,16 +1398,41 @@
     conteneur.appendChild(signaler);
   }
 
-  function ouvrirFiche_(id) {
+  function ouvrirFiche_(id, sansHistorique) {
     const r = trouverRessourceParId_(id);
     if (!r) return;
     ficheCouranteId = r.id;
     construireFiche_(r);
     openModal(modalFiche);
     modalFiche.querySelector(".modal").scrollTop = 0;
+    if (sansHistorique) return;
     const params = new URLSearchParams(window.location.search);
     params.set("fiche", String(r.id));
-    history.replaceState(null, "", "?" + params.toString());
+    // une étape d'historique par fiche ouverte (« Précédent » la referme)
+    history.pushState({ fiche: String(r.id) }, "", "?" + params.toString());
+  }
+
+  /** Adresse partageable d'une fiche : le site, la fiche et la langue (sans les filtres). */
+  function lienDeFiche_(r) {
+    const u = new URL(window.location.href);
+    u.search = "?fiche=" + encodeURIComponent(r.id) + "&lang=" + langueCourante_();
+    u.hash = "";
+    return u.toString();
+  }
+
+  function copierTexte_(texte) {
+    if (navigator.clipboard && window.isSecureContext) return navigator.clipboard.writeText(texte);
+    return new Promise(function (resolve, reject) {
+      const zone = document.createElement("textarea");
+      zone.value = texte;
+      zone.style.position = "fixed";
+      zone.style.opacity = "0";
+      document.body.appendChild(zone);
+      zone.select();
+      try { if (document.execCommand("copy")) resolve(); else reject(new Error("copie impossible")); }
+      catch (e) { reject(e); }
+      finally { document.body.removeChild(zone); }
+    });
   }
 
   /** Reconstruit la fiche ouverte (changement de langue). */
