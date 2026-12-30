@@ -41,6 +41,11 @@
 
   // Synonymes : liste de { syn, off } en clés normalisées (sans casse ni accents).
   let indexSynonymes = [];
+  // Groupes de synonymes (mot officiel + tous ses synonymes, normalisés) :
+  // taper n'importe quel mot d'un groupe cherche tous les autres.
+  let groupesSynonymes = [];
+  // Fiche complète actuellement ouverte (identifiant de la ressource) ou null.
+  let ficheCouranteId = null;
   // Texte réellement recherché : la saisie + les termes officiels de ses synonymes.
   let alternativesRecherche = [];
 
@@ -111,6 +116,7 @@
       filtres.motsCles.clear();
       actualiserOptionsMotsCles_();
       appliquerFiltres_();
+      if (ficheCouranteId !== null) reconstruireFicheOuverte_();
     }
   }
 
@@ -145,18 +151,34 @@
   }
   function closeModal(modalEl) {
     modalEl.hidden = true;
+    // Fermer la fiche complète retire aussi son identifiant de l'adresse.
+    if (modalEl.id === "modal-fiche") {
+      ficheCouranteId = null;
+      const params = new URLSearchParams(window.location.search);
+      if (params.has("fiche")) {
+        params.delete("fiche");
+        history.replaceState(null, "", "?" + params.toString());
+      }
+    }
   }
 
   const modalAbout = document.getElementById("modal-about");
   const modalReport = document.getElementById("modal-report");
+  const modalFiche = document.getElementById("modal-fiche");
 
   document.getElementById("btn-open-about").addEventListener("click", () => openModal(modalAbout));
 
-  // Un bouton "Signaler un problème" par carte (démo actuelle + cartes futures)
+  // Boutons "Signaler un problème" (cartes et fiche) et "Fiche complète" (cartes) :
+  // délégation, donc valable aussi pour les cartes ajoutées plus tard.
   document.addEventListener("click", (event) => {
-    if (event.target.closest(".btn-open-report")) {
+    const boutonSignaler = event.target.closest(".btn-open-report");
+    if (boutonSignaler) {
+      afficherRessourceSignalee_(boutonSignaler.dataset.id);
       openModal(modalReport);
+      return;
     }
+    const boutonFiche = event.target.closest(".btn-open-fiche");
+    if (boutonFiche) ouvrirFiche_(boutonFiche.dataset.id);
   });
 
   // Fermeture : bouton dédié, clic sur l'overlay, ou touche Échap
@@ -257,10 +279,15 @@
         });
 
         indexSynonymes = [];
+        groupesSynonymes = [];
         Object.keys(donnees.synonymes || {}).forEach(function (officiel) {
+          const groupe = [normaliser_(officiel).trim()];
           donnees.synonymes[officiel].forEach(function (synonyme) {
             indexSynonymes.push({ syn: normaliser_(synonyme).trim(), off: normaliser_(officiel).trim() });
+            const n = normaliser_(synonyme).trim();
+            if (n && groupe.indexOf(n) === -1) groupe.push(n);
           });
+          groupesSynonymes.push(groupe);
         });
 
         // Texte de recherche calculé une fois par ressource : URL, titre,
@@ -277,6 +304,17 @@
         mettreAJourLibelleTri_();
         rafraichirToutesLesFacettes_();
         appliquerFiltres_();
+
+        // Lien direct vers une fiche (?fiche=ID)
+        const idFiche = new URLSearchParams(window.location.search).get("fiche");
+        if (idFiche) {
+          if (trouverRessourceParId_(idFiche)) ouvrirFiche_(idFiche);
+          else {
+            const params = new URLSearchParams(window.location.search);
+            params.delete("fiche");
+            history.replaceState(null, "", "?" + params.toString());
+          }
+        }
       })
       .catch(function () {
         afficherErreurChargement_();
@@ -440,14 +478,30 @@
     meta.textContent = [ressource.propose_par, ressource.etablissement].filter(Boolean).join(" — ");
     corps.appendChild(meta);
 
-    // --- Bouton "Signaler un problème" (délégation déjà branchée au §2) ---
+    // --- Pied de carte : "Signaler un problème" (gauche) et "Fiche complète" (droite) ---
+    // Les deux boutons sont branchés par délégation au §2.
+    const pied = document.createElement("div");
+    pied.className = "card__footer";
+
     const boutonSignaler = document.createElement("button");
     boutonSignaler.type = "button";
     boutonSignaler.className = "card__report-btn btn-open-report";
+    boutonSignaler.dataset.id = String(ressource.id);
     boutonSignaler.setAttribute("data-fr", "Signaler un problème");
     boutonSignaler.setAttribute("data-en", "Report a problem");
     boutonSignaler.textContent = htmlEl.getAttribute("data-lang") === "EN" ? "Report a problem" : "Signaler un problème";
-    corps.appendChild(boutonSignaler);
+    pied.appendChild(boutonSignaler);
+
+    const boutonFiche = document.createElement("button");
+    boutonFiche.type = "button";
+    boutonFiche.className = "card__fiche-btn btn-open-fiche";
+    boutonFiche.dataset.id = String(ressource.id);
+    boutonFiche.setAttribute("data-fr", "Fiche complète");
+    boutonFiche.setAttribute("data-en", "Full record");
+    boutonFiche.textContent = htmlEl.getAttribute("data-lang") === "EN" ? "Full record" : "Fiche complète";
+    pied.appendChild(boutonFiche);
+
+    corps.appendChild(pied);
 
     // Lien cliquable vers la ressource elle-même (sur l'image et le titre)
     if (ressource.url) {
@@ -920,9 +974,9 @@
 
   /**
    * Mémorise la saisie et calcule les termes recherchés : la saisie normalisée,
-   * plus le terme officiel de chaque synonyme qui lui correspond (exactement,
-   * ou en début de mot dès 3 lettres, pour suivre la frappe).
-   * Ex : « cochon » retrouve aussi les ressources indexées « porc ».
+   * plus tous les mots des groupes de synonymes auxquels elle correspond
+   * (exactement, ou en début de mot dès 3 lettres, pour suivre la frappe).
+   * Symétrique : « cochon » retrouve « porc » et « porc » retrouve « cochon ».
    */
   function definirRecherche_(texte) {
     filtres.recherche = String(texte || "").trim();
@@ -930,9 +984,16 @@
     alternativesRecherche = [];
     if (!q) return;
     alternativesRecherche.push(q);
-    indexSynonymes.forEach(function (entree) {
-      const correspond = entree.syn === q || (q.length >= 3 && entree.syn.indexOf(q) === 0);
-      if (correspond && alternativesRecherche.indexOf(entree.off) === -1) alternativesRecherche.push(entree.off);
+    // Symétrique : si la saisie correspond à un mot du groupe (le terme officiel
+    // OU l'un de ses synonymes), tous les mots du groupe sont recherchés.
+    groupesSynonymes.forEach(function (groupe) {
+      const correspond = groupe.some(function (mot) {
+        return mot === q || (q.length >= 3 && mot.indexOf(q) === 0);
+      });
+      if (!correspond) return;
+      groupe.forEach(function (mot) {
+        if (mot && alternativesRecherche.indexOf(mot) === -1) alternativesRecherche.push(mot);
+      });
     });
   }
 
@@ -981,7 +1042,8 @@
     appliquerFiltres_();
   });
 
-  boutonReset.addEventListener("click", function () {
+  /** Efface tous les filtres (sans recalculer l'affichage). */
+  function viderTousLesFiltres_() {
     definirRecherche_("");
     filtres.niveau = "";
     filtres.themes.clear();
@@ -992,9 +1054,249 @@
     filtres.etablissement = "";
     filtres.motsCles.clear();
     elFiltreRecherche.value = "";
+  }
+
+  boutonReset.addEventListener("click", function () {
+    viderTousLesFiltres_();
     rafraichirToutesLesFacettes_();
     appliquerFiltres_();
   });
+
+  /* =======================================================
+     9. FICHE COMPLÈTE D'UNE RESSOURCE (fenêtre)
+     ======================================================= */
+
+  function trouverRessourceParId_(id) {
+    return toutesLesRessources.find(function (r) { return String(r.id) === String(id); });
+  }
+
+  /** Texte au survol d'un élément cliquable de la fiche. */
+  function texteSurvol_(facette) {
+    const fr = {
+      theme: "Cliquez pour afficher toutes les ressources de ce thème",
+      type: "Cliquez pour afficher toutes les ressources de ce type",
+      langue: "Cliquez pour afficher toutes les ressources dans cette langue",
+      concept: "Cliquez pour afficher toutes les ressources avec ce concept",
+      motCle: "Cliquez pour afficher toutes les ressources avec ce mot-clé",
+      auteur: "Cliquez pour afficher toutes les ressources proposées par cette personne",
+      etablissement: "Cliquez pour afficher toutes les ressources de cet établissement"
+    };
+    const en = {
+      theme: "Click to show all resources with this theme",
+      type: "Click to show all resources of this type",
+      langue: "Click to show all resources in this language",
+      concept: "Click to show all resources with this concept",
+      motCle: "Click to show all resources with this keyword",
+      auteur: "Click to show all resources proposed by this person",
+      etablissement: "Click to show all resources from this school"
+    };
+    return (langueCourante_() === "EN" ? en : fr)[facette];
+  }
+
+  /** Remplace tous les filtres par celui qui a été cliqué dans la fiche. */
+  function filtrerDepuisFiche_(facette, valeur) {
+    viderTousLesFiltres_();
+    if (facette === "theme") filtres.themes.add(valeur);
+    else if (facette === "type") filtres.type = valeur;
+    else if (facette === "langue") filtres.langues.add(valeur);
+    else if (facette === "concept") filtres.concepts.add(valeur);
+    else if (facette === "motCle") filtres.motsCles.add(valeur);
+    else if (facette === "auteur") filtres.proposePar = valeur;
+    else if (facette === "etablissement") filtres.etablissement = valeur;
+    closeModal(modalFiche);
+    surChangementFiltre_();
+    window.scrollTo({ top: 0 });
+  }
+
+  function creerBoutonFiltreFiche_(facette, valeur, classe) {
+    const bouton = document.createElement("button");
+    bouton.type = "button";
+    bouton.className = "fiche__tag " + (classe || "");
+    bouton.title = texteSurvol_(facette);
+    bouton.addEventListener("click", function () { filtrerDepuisFiche_(facette, valeur); });
+    return bouton;
+  }
+
+  function ajouterSectionFiche_(conteneur, titreFr, titreEn, noeud) {
+    const section = document.createElement("section");
+    section.className = "fiche__section";
+    const h = document.createElement("h3");
+    h.textContent = langueCourante_() === "EN" ? titreEn : titreFr;
+    section.appendChild(h);
+    section.appendChild(noeud);
+    conteneur.appendChild(section);
+  }
+
+  function construireFiche_(r) {
+    const en = langueCourante_() === "EN";
+    const conteneur = document.getElementById("fiche-contenu");
+    conteneur.innerHTML = "";
+
+    // --- Image + titre (cliquables : ouvrent la ressource) ---
+    const imageWrap = document.createElement("div");
+    imageWrap.className = "fiche__image-wrap";
+    const image = document.createElement("img");
+    image.className = "fiche__image";
+    image.alt = "";
+    image.src = r.image || "default-image.jpg";
+    image.onerror = function () { image.onerror = null; image.src = "default-image.jpg"; };
+    imageWrap.appendChild(image);
+    conteneur.appendChild(imageWrap);
+
+    const titre = document.createElement("h2");
+    titre.className = "fiche__titre";
+    titre.id = "modal-fiche-title";
+    titre.textContent = r.titre || "";
+    conteneur.appendChild(titre);
+
+    if (r.url) {
+      const ouvrir = function () { window.open(r.url, "_blank", "noopener"); };
+      imageWrap.style.cursor = "pointer";
+      imageWrap.addEventListener("click", ouvrir);
+      const lien = document.createElement("button");
+      lien.type = "button";
+      lien.className = "btn btn--primary fiche__ouvrir";
+      lien.textContent = en ? "Open the resource" : "Ouvrir la ressource";
+      lien.addEventListener("click", ouvrir);
+      conteneur.appendChild(lien);
+    }
+
+    // --- Thèmes : icône + texte, couleur du niveau ---
+    const themes = decouperListe_(r.theme);
+    if (themes.length) {
+      const liste = document.createElement("div");
+      liste.className = "fiche__liste";
+      themes.forEach(function (theme) {
+        const ligne = trouverLigneStructure_(theme);
+        const icone = ligne && ligne.icone ? ligne.icone : "default-icon";
+        const classeCouleur = ligne ? classeNiveau_(ligne.niveau) : "bg-niveau-all";
+        const nom = (en && ligne && ligne.topic) ? ligne.topic : theme;
+        const b = creerBoutonFiltreFiche_("theme", theme, "fiche__tag--theme " + classeCouleur);
+        b.innerHTML = '<svg class="badge-icone" width="16" height="16" aria-hidden="true"><use href="#' + icone + '"></use></svg>';
+        const span = document.createElement("span");
+        span.textContent = nom;
+        b.appendChild(span);
+        liste.appendChild(b);
+      });
+      ajouterSectionFiche_(conteneur, "Thèmes", "Themes", liste);
+    }
+
+    // --- Types ---
+    const typesFr = decouperListe_(r.type_fr);
+    const typesEn = decouperListe_(r.type_en);
+    if (typesFr.length) {
+      const liste = document.createElement("div");
+      liste.className = "fiche__liste";
+      typesFr.forEach(function (typeFr, i) {
+        const b = creerBoutonFiltreFiche_("type", typeFr, "fiche__tag--type");
+        b.textContent = en ? (typesEn[i] || typeFr) : typeFr;
+        liste.appendChild(b);
+      });
+      ajouterSectionFiche_(conteneur, "Type de document", "Document type", liste);
+    }
+
+    // --- Langues ---
+    const langues = decouperListe_(r.langue);
+    if (langues.length) {
+      const liste = document.createElement("div");
+      liste.className = "fiche__liste";
+      langues.forEach(function (code) {
+        const ligne = referentielLangues.find(function (l) { return l.code === code; });
+        const nom = ligne && ligne.nom ? ligne.nom.charAt(0).toUpperCase() + ligne.nom.slice(1) : "";
+        const b = creerBoutonFiltreFiche_("langue", code, "fiche__tag--langue");
+        b.textContent = (!en && nom) ? code + " – " + nom : code;
+        liste.appendChild(b);
+      });
+      ajouterSectionFiche_(conteneur, "Langue", "Language", liste);
+    }
+
+    // --- Concepts transversaux (liste) ---
+    const concepts = decouperListe_(r.concepts_transversaux);
+    if (concepts.length) {
+      const ul = document.createElement("ul");
+      ul.className = "fiche__ul";
+      concepts.forEach(function (conceptFr) {
+        const ligne = referentielConcepts.find(function (c) { return c.concept_fr === conceptFr; });
+        const li = document.createElement("li");
+        const b = creerBoutonFiltreFiche_("concept", conceptFr, "fiche__tag--texte");
+        b.textContent = en ? ((ligne && ligne.concept_en) || conceptFr) : conceptFr;
+        li.appendChild(b);
+        ul.appendChild(li);
+      });
+      ajouterSectionFiche_(conteneur, "Concepts transversaux", "Cross-cutting concepts", ul);
+    }
+
+    // --- Mots-clés (liste, dans la langue active) ---
+    const mots = decouperListe_(en ? r.keywords : r.mots_cles);
+    if (mots.length) {
+      const ul = document.createElement("ul");
+      ul.className = "fiche__ul fiche__ul--mots";
+      mots.forEach(function (mot) {
+        const li = document.createElement("li");
+        const b = creerBoutonFiltreFiche_("motCle", mot, "fiche__tag--texte");
+        b.textContent = mot;
+        li.appendChild(b);
+        ul.appendChild(li);
+      });
+      ajouterSectionFiche_(conteneur, "Mots-clés", "Keywords", ul);
+    }
+
+    // --- Auteur et établissement ---
+    const auteur = String(r.propose_par || "").trim();
+    const etab = String(r.etablissement || "").trim();
+    if (auteur || etab) {
+      const liste = document.createElement("div");
+      liste.className = "fiche__liste";
+      if (auteur) {
+        const b = creerBoutonFiltreFiche_("auteur", auteur, "fiche__tag--texte");
+        b.textContent = auteur;
+        liste.appendChild(b);
+      }
+      if (etab) {
+        const b = creerBoutonFiltreFiche_("etablissement", etab, "fiche__tag--texte");
+        b.textContent = etab;
+        liste.appendChild(b);
+      }
+      ajouterSectionFiche_(conteneur, "Proposé par", "Proposed by", liste);
+    }
+
+    // --- Signaler un problème ---
+    const signaler = document.createElement("button");
+    signaler.type = "button";
+    signaler.className = "card__report-btn btn-open-report fiche__signaler";
+    signaler.dataset.id = String(r.id);
+    signaler.textContent = en ? "Report a problem" : "Signaler un problème";
+    conteneur.appendChild(signaler);
+  }
+
+  function ouvrirFiche_(id) {
+    const r = trouverRessourceParId_(id);
+    if (!r) return;
+    ficheCouranteId = r.id;
+    construireFiche_(r);
+    openModal(modalFiche);
+    modalFiche.querySelector(".modal").scrollTop = 0;
+    const params = new URLSearchParams(window.location.search);
+    params.set("fiche", String(r.id));
+    history.replaceState(null, "", "?" + params.toString());
+  }
+
+  /** Reconstruit la fiche ouverte (changement de langue). */
+  function reconstruireFicheOuverte_() {
+    const r = trouverRessourceParId_(ficheCouranteId);
+    if (r) construireFiche_(r);
+  }
+
+  /** Indique dans la fenêtre de signalement de quelle ressource il s'agit. */
+  function afficherRessourceSignalee_(id) {
+    const p = document.getElementById("report-ressource");
+    const r = id ? trouverRessourceParId_(id) : null;
+    if (!r) { p.hidden = true; p.textContent = ""; return; }
+    p.textContent = langueCourante_() === "EN"
+      ? "Resource concerned: " + r.titre + " (no. " + r.id + ")"
+      : "Ressource concernée : " + r.titre + " (n° " + r.id + ")";
+    p.hidden = false;
+  }
 
   chargerDonnees();
 })();
