@@ -482,6 +482,13 @@
 <!-- ========================================================= -->
 <!-- MODALE : SIGNALER UN PROBLÈME (fenêtre inerte)              -->
 <!-- ========================================================= -->
+<div class="modal-overlay" id="modal-fiche" hidden>
+  <div class="modal modal--fiche" role="dialog" aria-modal="true" aria-labelledby="modal-fiche-title">
+    <button type="button" class="modal__close" data-close-modal aria-label="Fermer">&times;</button>
+    <div id="fiche-contenu"></div>
+  </div>
+</div>
+
 <div class="modal-overlay" id="modal-report" hidden>
   <div class="modal modal--small" role="dialog" aria-modal="true" aria-labelledby="modal-report-title">
     <button type="button" class="modal__close" data-close-modal aria-label="Fermer">&times;</button>
@@ -495,6 +502,8 @@
       <h2>Report a problem</h2>
       <p>Thank you for spotting a problem. Automatic removal from the database is not available yet. I would be grateful if you could send me an email through the Microsoft tools (Marine Bouin, IXL) describing the problem.</p>
     </div>
+
+    <p id="report-ressource" class="report-ressource" hidden></p>
 
     <div class="modal__actions">
       <button type="button" class="btn btn--ghost" data-close-modal
