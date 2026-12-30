@@ -98,6 +98,7 @@ body {
 .btn--ghost:hover { background: var(--color-bg); }
 
 .btn--full { width: 100%; margin-top: 0.5rem; }
+.filter-reset-top { margin-top: 0; margin-bottom: 1rem; }
 
 .btn--load-more {
   display: block;
@@ -569,7 +570,8 @@ body {
 }
 .fiche__image { width: 100%; height: 100%; object-fit: cover; display: block; }
 .fiche__titre { font-size: 1.25rem; line-height: 1.35; margin: 0.9rem 2rem 0.6rem 0; }
-.fiche__ouvrir { margin-bottom: 0.4rem; }
+.fiche__actions { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem; margin-bottom: 0.4rem; }
+.fiche__feedback { font-size: 0.85rem; color: var(--color-secondary); font-weight: 700; }
 .fiche__section { margin-top: 1rem; }
 .fiche__section h3 {
   font-size: 0.8rem;
